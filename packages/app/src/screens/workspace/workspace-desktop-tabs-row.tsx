@@ -80,6 +80,7 @@ type WorkspaceDesktopTabsRowProps = {
   onCloseTab: (tabId: string) => Promise<void> | void;
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
+  onRenameAgent: (agentId: string) => Promise<void> | void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
   onCloseTabsToLeft: (tabId: string) => Promise<void> | void;
   onCloseTabsToRight: (tabId: string) => Promise<void> | void;
@@ -347,6 +348,8 @@ function TabChip({
                       return <ArrowRightToLine size={16} color={iconColor} />;
                     case "copy-x":
                       return <CopyX size={16} color={iconColor} />;
+                    case "square-pen":
+                      return <SquarePen size={16} color={iconColor} />;
                     case "x":
                       return <X size={16} color={iconColor} />;
                     default:
@@ -379,6 +382,7 @@ export function WorkspaceDesktopTabsRow({
   onCloseTab,
   onCopyResumeCommand,
   onCopyAgentId,
+  onRenameAgent,
   onReloadAgent,
   onCloseTabsToLeft,
   onCloseTabsToRight,
@@ -502,6 +506,7 @@ export function WorkspaceDesktopTabsRow({
                 normalizedWorkspaceId={normalizedWorkspaceId}
                 onCopyResumeCommand={onCopyResumeCommand}
                 onCopyAgentId={onCopyAgentId}
+                onRenameAgent={onRenameAgent}
                 onReloadAgent={onReloadAgent}
                 onCloseTabsToLeft={onCloseTabsToLeft}
                 onCloseTabsToRight={onCloseTabsToRight}
@@ -631,6 +636,7 @@ function ResolvedDesktopTabChip({
   normalizedWorkspaceId,
   onCopyResumeCommand,
   onCopyAgentId,
+  onRenameAgent,
   onReloadAgent,
   onCloseTabsToLeft,
   onCloseTabsToRight,
@@ -655,6 +661,7 @@ function ResolvedDesktopTabChip({
   normalizedWorkspaceId: string;
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
+  onRenameAgent: (agentId: string) => Promise<void> | void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
   onCloseTabsToLeft: (tabId: string) => Promise<void> | void;
   onCloseTabsToRight: (tabId: string) => Promise<void> | void;
@@ -678,6 +685,7 @@ function ResolvedDesktopTabChip({
         tabCount,
         onCopyResumeCommand,
         onCopyAgentId,
+        onRenameAgent,
         onReloadAgent,
         onCloseTab,
         onCloseTabsToLeft,
@@ -692,6 +700,7 @@ function ResolvedDesktopTabChip({
       onCloseTabsToLeft,
       onCloseTabsToRight,
       onCopyAgentId,
+      onRenameAgent,
       onCopyResumeCommand,
       onReloadAgent,
       tabCount,

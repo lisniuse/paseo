@@ -39,6 +39,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ExplorerSidebar } from "@/components/explorer-sidebar";
 import { SplitContainer } from "@/components/split-container";
+import { AdaptiveModalSheet, AdaptiveTextInput } from "@/components/adaptive-modal-sheet";
 import { SourceControlPanelIcon } from "@/components/icons/source-control-panel-icon";
 import { WorkspaceGitActions } from "@/screens/workspace/workspace-git-actions";
 import { WorkspaceOpenInEditorButton } from "@/screens/workspace/workspace-open-in-editor-button";
@@ -72,7 +73,6 @@ import {
 import type { ListTerminalsResponse } from "@server/shared/messages";
 import { upsertTerminalListEntry } from "@/utils/terminal-list";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { useArchiveAgent } from "@/hooks/use-archive-agent";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { buildProviderCommand } from "@/utils/provider-command-templates";
 import { generateDraftId } from "@/stores/draft-keys";
@@ -190,6 +190,7 @@ type MobileWorkspaceTabSwitcherProps = {
   onSelectSwitcherTab: (key: string) => void;
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
+  onRenameAgent: (agentId: string) => Promise<void> | void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
   onCloseTab: (tabId: string) => Promise<void> | void;
   onCloseTabsAbove: (tabId: string) => Promise<void> | void;
@@ -278,6 +279,7 @@ function MobileWorkspaceTabOption({
   onPress,
   onCopyResumeCommand,
   onCopyAgentId,
+  onRenameAgent,
   onReloadAgent,
   onCloseTab,
   onCloseTabsAbove,
@@ -294,6 +296,7 @@ function MobileWorkspaceTabOption({
   onPress: () => void;
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
+  onRenameAgent: (agentId: string) => Promise<void> | void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
   onCloseTab: (tabId: string) => Promise<void> | void;
   onCloseTabsAbove: (tabId: string) => Promise<void> | void;
@@ -310,6 +313,7 @@ function MobileWorkspaceTabOption({
     menuTestIDBase,
     onCopyResumeCommand,
     onCopyAgentId,
+    onRenameAgent,
     onReloadAgent,
     onCloseTab,
     onCloseTabsBefore: onCloseTabsAbove,
@@ -360,6 +364,8 @@ function MobileWorkspaceTabOption({
                         switch (entry.icon) {
                           case "copy":
                             return <Copy size={16} color={iconColor} />;
+                          case "square-pen":
+                            return <SquarePen size={16} color={iconColor} />;
                           case "rotate-cw":
                             return <RotateCw size={16} color={iconColor} />;
                           case "arrow-left-to-line":
@@ -404,6 +410,7 @@ const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitcher({
   onSelectSwitcherTab,
   onCopyResumeCommand,
   onCopyAgentId,
+  onRenameAgent,
   onReloadAgent,
   onCloseTab,
   onCloseTabsAbove,
@@ -476,6 +483,7 @@ const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitcher({
               onPress={onPress}
               onCopyResumeCommand={onCopyResumeCommand}
               onCopyAgentId={onCopyAgentId}
+              onRenameAgent={onRenameAgent}
               onReloadAgent={onReloadAgent}
               onCloseTab={onCloseTab}
               onCloseTabsAbove={onCloseTabsAbove}
@@ -701,8 +709,46 @@ function WorkspaceScreenContent({ serverId, workspaceId }: WorkspaceScreenProps)
       return payload;
     },
   });
-  const { archiveAgent } = useArchiveAgent();
+  const [renameAgentTarget, setRenameAgentTarget] = useState<{
+    agentId: string;
+    initialName: string;
+  } | null>(null);
+  const [renameAgentDraft, setRenameAgentDraft] = useState("");
+  const renameAgentMutation = useMutation({
+    mutationFn: async (input: { agentId: string; name: string }) => {
+      if (!client || !isConnected) {
+        throw new Error("Host is not connected");
+      }
+      await client.updateAgent(input.agentId, { name: input.name });
+    },
+    onSuccess: () => {
+      setRenameAgentTarget(null);
+      setRenameAgentDraft("");
+      toast.show("Renamed agent", { variant: "success" });
+    },
+    onError: (error) => {
+      toast.error(error instanceof Error ? error.message : "Failed to rename agent");
+    },
+  });
 
+  const handleStartRenameAgent = useCallback(
+    (agentId: string) => {
+      const currentName =
+        useSessionStore.getState().sessions[normalizedServerId]?.agents?.get(agentId)?.title?.trim() ??
+        "";
+      setRenameAgentTarget({ agentId, initialName: currentName });
+      setRenameAgentDraft(currentName);
+    },
+    [normalizedServerId],
+  );
+
+  const handleCloseRenameAgent = useCallback(() => {
+    if (renameAgentMutation.isPending) {
+      return;
+    }
+    setRenameAgentTarget(null);
+    setRenameAgentDraft("");
+  }, [renameAgentMutation.isPending]);
   useEffect(() => {
     if (!client || !isConnected || !isAbsolutePath(normalizedWorkspaceId)) {
       return;
@@ -1273,26 +1319,6 @@ function WorkspaceScreenContent({ serverId, workspaceId }: WorkspaceScreenProps)
     async (input: { tabId: string; agentId: string }) => {
       const { tabId, agentId } = input;
       await closeTab(tabId, async () => {
-        if (!normalizedServerId) {
-          return;
-        }
-
-        const agent =
-          useSessionStore.getState().sessions[normalizedServerId]?.agents?.get(agentId) ?? null;
-
-        if (agent?.status !== "idle") {
-          const confirmed = await confirmDialog({
-            title: "Archive agent?",
-            message: "This closes the tab and archives the agent.",
-            confirmLabel: "Archive",
-            cancelLabel: "Cancel",
-            destructive: true,
-          });
-          if (!confirmed) {
-            return;
-          }
-        }
-
         setHoveredTabKey((current) => (current === tabId ? null : current));
         setHoveredCloseTabKey((current) => (current === tabId ? null : current));
         if (persistenceKey) {
@@ -1301,12 +1327,9 @@ function WorkspaceScreenContent({ serverId, workspaceId }: WorkspaceScreenProps)
             target: { kind: "agent", agentId },
           });
         }
-
-        // Errors (e.g. timeout) are handled by the mutation's onSettled callback
-        void archiveAgent({ serverId: normalizedServerId, agentId }).catch(() => {});
       });
     },
-    [archiveAgent, closeTab, closeWorkspaceTabWithCleanup, normalizedServerId, persistenceKey],
+    [closeTab, closeWorkspaceTabWithCleanup, persistenceKey],
   );
 
   const handleCloseDraftOrFileTab = useCallback(
@@ -1400,6 +1423,34 @@ function WorkspaceScreenContent({ serverId, workspaceId }: WorkspaceScreenProps)
     },
     [client, isConnected, toast],
   );
+
+  const handleSubmitRenameAgent = useCallback(() => {
+    if (!renameAgentTarget || renameAgentMutation.isPending) {
+      return;
+    }
+
+    const nextName = renameAgentDraft.trim();
+    if (!nextName) {
+      toast.error("Name can't be empty");
+      return;
+    }
+
+    if (nextName === renameAgentTarget.initialName) {
+      handleCloseRenameAgent();
+      return;
+    }
+
+    renameAgentMutation.mutate({
+      agentId: renameAgentTarget.agentId,
+      name: nextName,
+    });
+  }, [
+    handleCloseRenameAgent,
+    renameAgentDraft,
+    renameAgentMutation,
+    renameAgentTarget,
+    toast,
+  ]);
 
   const handleCopyWorkspacePath = useCallback(async () => {
     if (!isAbsolutePath(normalizedWorkspaceId)) {
@@ -2190,6 +2241,7 @@ function WorkspaceScreenContent({ serverId, workspaceId }: WorkspaceScreenProps)
               onSelectSwitcherTab={handleSelectSwitcherTab}
               onCopyResumeCommand={handleCopyResumeCommand}
               onCopyAgentId={handleCopyAgentId}
+              onRenameAgent={handleStartRenameAgent}
               onReloadAgent={handleReloadAgent}
               onCloseTab={handleCloseTabById}
               onCloseTabsAbove={handleCloseTabsToLeft}
@@ -2211,6 +2263,7 @@ function WorkspaceScreenContent({ serverId, workspaceId }: WorkspaceScreenProps)
               onCloseTab={handleCloseTabById}
               onCopyResumeCommand={handleCopyResumeCommand}
               onCopyAgentId={handleCopyAgentId}
+              onRenameAgent={handleStartRenameAgent}
               onReloadAgent={handleReloadAgent}
               onCloseTabsToLeft={handleCloseTabsToLeft}
               onCloseTabsToRight={handleCloseTabsToRight}
@@ -2248,6 +2301,7 @@ function WorkspaceScreenContent({ serverId, workspaceId }: WorkspaceScreenProps)
                     onCloseTab={handleCloseTabById}
                     onCopyResumeCommand={handleCopyResumeCommand}
                     onCopyAgentId={handleCopyAgentId}
+                    onRenameAgent={handleStartRenameAgent}
                     onReloadAgent={handleReloadAgent}
                     onCloseTabsToLeft={handleCloseTabsToLeftInPane}
                     onCloseTabsToRight={handleCloseTabsToRightInPane}
@@ -2281,6 +2335,63 @@ function WorkspaceScreenContent({ serverId, workspaceId }: WorkspaceScreenProps)
             onOpenFile={handleOpenFileFromExplorer}
           />
         )}
+        <AdaptiveModalSheet
+          title="Rename agent"
+          visible={Boolean(renameAgentTarget)}
+          onClose={handleCloseRenameAgent}
+          testID="workspace-rename-agent-modal"
+          snapPoints={["40%"]}
+        >
+          <View style={styles.renameAgentModalContent}>
+            <Text style={styles.renameAgentModalLabel}>Name</Text>
+            <AdaptiveTextInput
+              autoFocus
+              value={renameAgentDraft}
+              onChangeText={setRenameAgentDraft}
+              onSubmitEditing={handleSubmitRenameAgent}
+              placeholder="Agent name"
+              placeholderTextColor={theme.colors.foregroundMuted}
+              editable={!renameAgentMutation.isPending}
+              style={styles.renameAgentModalInput}
+              testID="workspace-rename-agent-input"
+            />
+            <View style={styles.renameAgentModalActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Cancel rename agent"
+                disabled={renameAgentMutation.isPending}
+                onPress={handleCloseRenameAgent}
+                style={({ pressed }) => [
+                  styles.renameAgentModalButton,
+                  styles.renameAgentModalButtonSecondary,
+                  pressed && styles.renameAgentModalButtonPressed,
+                ]}
+                testID="workspace-rename-agent-cancel"
+              >
+                <Text style={styles.renameAgentModalButtonSecondaryText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Save agent name"
+                disabled={renameAgentMutation.isPending}
+                onPress={handleSubmitRenameAgent}
+                style={({ pressed }) => [
+                  styles.renameAgentModalButton,
+                  styles.renameAgentModalButtonPrimary,
+                  pressed && styles.renameAgentModalButtonPrimaryPressed,
+                  renameAgentMutation.isPending && styles.renameAgentModalButtonDisabled,
+                ]}
+                testID="workspace-rename-agent-save"
+              >
+                {renameAgentMutation.isPending ? (
+                  <ActivityIndicator size="small" color={theme.colors.background} />
+                ) : (
+                  <Text style={styles.renameAgentModalButtonPrimaryText}>Save</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </AdaptiveModalSheet>
       </View>
     </View>
   );
@@ -2526,6 +2637,65 @@ const styles = StyleSheet.create((theme) => ({
   centerContent: {
     flex: 1,
     minHeight: 0,
+  },
+  renameAgentModalContent: {
+    gap: theme.spacing[4],
+  },
+  renameAgentModalLabel: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+  },
+  renameAgentModalInput: {
+    minHeight: 40,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: theme.borderRadius.lg,
+    backgroundColor: theme.colors.surface2,
+    color: theme.colors.foreground,
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[2],
+  },
+  renameAgentModalActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: theme.spacing[3],
+    paddingTop: theme.spacing[2],
+  },
+  renameAgentModalButton: {
+    minWidth: 84,
+    minHeight: 36,
+    paddingHorizontal: theme.spacing[4],
+    borderRadius: theme.borderRadius.lg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  renameAgentModalButtonSecondary: {
+    backgroundColor: theme.colors.surface2,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  renameAgentModalButtonSecondaryText: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+  },
+  renameAgentModalButtonPrimary: {
+    backgroundColor: theme.colors.foreground,
+  },
+  renameAgentModalButtonPrimaryPressed: {
+    opacity: 0.92,
+  },
+  renameAgentModalButtonPressed: {
+    opacity: 0.88,
+  },
+  renameAgentModalButtonDisabled: {
+    opacity: 0.7,
+  },
+  renameAgentModalButtonPrimaryText: {
+    color: theme.colors.background,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
   },
   tab: {
     paddingHorizontal: theme.spacing[3],
