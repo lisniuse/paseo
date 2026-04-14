@@ -15,6 +15,7 @@ function workspace(serverId: string, cwd: string): SidebarWorkspaceEntry {
     name: cwd,
     statusBucket: "done",
     diffStat: null,
+    agents: [],
   };
 }
 

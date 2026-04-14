@@ -50,6 +50,7 @@ import { parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
 import { prepareWorkspaceTab } from "@/utils/workspace-navigation";
 import {
   type SidebarProjectEntry,
+  type SidebarWorkspaceAgentEntry,
   type SidebarWorkspaceEntry,
 } from "@/hooks/use-sidebar-workspaces-list";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
@@ -118,6 +119,7 @@ function getWorkspacePrIconColor(
 interface SidebarWorkspaceListProps {
   projects: SidebarProjectEntry[];
   serverId: string | null;
+  selectedAgentId?: string;
   collapsedProjectKeys: ReadonlySet<string>;
   onToggleProjectCollapsed: (projectKey: string) => void;
   shortcutIndexByWorkspaceKey: Map<string, number>;
@@ -173,6 +175,83 @@ interface WorkspaceRowInnerProps {
   onCopyBranchName?: () => void;
   onCopyPath?: () => void;
   archiveShortcutKeys?: ShortcutKey[][] | null;
+}
+
+function WorkspaceAgentRow({
+  agent,
+  selected,
+  onPress,
+}: {
+  agent: SidebarWorkspaceAgentEntry;
+  selected: boolean;
+  onPress: (agent: SidebarWorkspaceAgentEntry) => void;
+}) {
+  const { theme } = useUnistyles();
+  const [isHovered, setIsHovered] = useState(false);
+  const hasPendingPermissions = agent.pendingPermissionCount > 0;
+
+  return (
+    <Pressable
+      style={({ pressed }) => [
+        styles.workspaceAgentRow,
+        selected && styles.sidebarRowSelected,
+        isHovered && styles.workspaceAgentRowHovered,
+        pressed && styles.workspaceAgentRowPressed,
+      ]}
+      onPress={() => onPress(agent)}
+      onPointerEnter={() => setIsHovered(true)}
+      onPointerLeave={() => setIsHovered(false)}
+      testID={`sidebar-workspace-agent-row-${agent.agentKey}`}
+    >
+      <View style={styles.workspaceAgentRowLeft}>
+        <View
+          style={[
+            styles.workspaceAgentStatusDot,
+            hasPendingPermissions && styles.workspaceAgentStatusDotPending,
+            agent.requiresAttention && styles.workspaceAgentStatusDotAttention,
+          ]}
+        />
+        <Text style={styles.workspaceAgentTitle} numberOfLines={1}>
+          {agent.title?.trim() || "New session"}
+        </Text>
+      </View>
+      <View style={styles.workspaceAgentRowRight}>
+        {hasPendingPermissions ? (
+          <Text style={styles.workspaceAgentPendingText}>{agent.pendingPermissionCount}</Text>
+        ) : null}
+        {agent.requiresAttention ? (
+          <CircleAlert size={12} color={theme.colors.palette.amber[500]} />
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
+function WorkspaceAgentList({
+  agents,
+  selectedAgentId,
+  onAgentPress,
+}: {
+  agents: SidebarWorkspaceAgentEntry[];
+  selectedAgentId?: string;
+  onAgentPress: (agent: SidebarWorkspaceAgentEntry) => void;
+}) {
+  if (agents.length === 0) {
+    return null;
+  }
+
+  return (
+    <View style={styles.workspaceAgentList}>
+      {agents.map((agent) => (
+        <WorkspaceAgentRow
+          key={agent.agentKey}
+          agent={agent}
+          selected={selectedAgentId === agent.agentKey}
+          onPress={onAgentPress}
+        />
+      ))}
+    </View>
+  );
 }
 
 function WorkspacePrBadge({ hint }: { hint: PrHint }) {
@@ -1373,6 +1452,7 @@ function ProjectBlock({
   displayName,
   iconDataUri,
   serverId,
+  selectedAgentId,
   activeWorkspaceSelection,
   showShortcutBadges,
   shortcutIndexByWorkspaceKey,
@@ -1392,6 +1472,7 @@ function ProjectBlock({
   displayName: string;
   iconDataUri: string | null;
   serverId: string | null;
+  selectedAgentId?: string;
   activeWorkspaceSelection: { serverId: string; workspaceId: string } | null;
   showShortcutBadges: boolean;
   shortcutIndexByWorkspaceKey: Map<string, number>;
@@ -1439,24 +1520,43 @@ function ProjectBlock({
         activeWorkspaceSelection.workspaceId === item.workspaceId;
 
       return (
-        <WorkspaceRow
-          workspace={item}
-          selected={isSelected}
-          shortcutNumber={shortcutIndexByWorkspaceKey.get(item.workspaceKey) ?? null}
-          showShortcutBadge={showShortcutBadges}
-          canCopyBranchName={project.projectKind === "git"}
-          isCreating={creatingWorkspaceIds.has(item.workspaceId)}
-          onPress={() => {
-            if (!serverId) {
-              return;
-            }
-            onWorkspacePress?.();
-            navigateToWorkspace(serverId, item.workspaceId);
-          }}
-          drag={input?.drag ?? (() => {})}
-          isDragging={input?.isDragging ?? false}
-          dragHandleProps={input?.dragHandleProps}
-        />
+        <View style={styles.workspaceWithAgents}>
+          <WorkspaceRow
+            workspace={item}
+            selected={isSelected}
+            shortcutNumber={shortcutIndexByWorkspaceKey.get(item.workspaceKey) ?? null}
+            showShortcutBadge={showShortcutBadges}
+            canCopyBranchName={project.projectKind === "git"}
+            isCreating={creatingWorkspaceIds.has(item.workspaceId)}
+            onPress={() => {
+              if (!serverId) {
+                return;
+              }
+              onWorkspacePress?.();
+              navigateToWorkspace(serverId, item.workspaceId);
+            }}
+            drag={input?.drag ?? (() => {})}
+            isDragging={input?.isDragging ?? false}
+            dragHandleProps={input?.dragHandleProps}
+          />
+          <WorkspaceAgentList
+            agents={item.agents}
+            selectedAgentId={selectedAgentId}
+            onAgentPress={(agent) => {
+              if (!serverId) {
+                return;
+              }
+              onWorkspacePress?.();
+              router.navigate(
+                prepareWorkspaceTab({
+                  serverId,
+                  workspaceId: item.workspaceId,
+                  target: { kind: "agent", agentId: agent.agentId },
+                }) as any,
+              );
+            }}
+          />
+        </View>
       );
     },
     [
@@ -1465,6 +1565,7 @@ function ProjectBlock({
       creatingWorkspaceIds,
       onWorkspacePress,
       serverId,
+      selectedAgentId,
       shortcutIndexByWorkspaceKey,
       showShortcutBadges,
     ],
@@ -1538,30 +1639,49 @@ function ProjectBlock({
   return (
     <View style={styles.projectBlock}>
       {rowModel.kind === "workspace_link" ? (
-        <FlattenedProjectRow
-          project={project}
-          displayName={displayName}
-          iconDataUri={iconDataUri}
-          rowModel={rowModel}
-          onPress={() => {
-            if (!serverId) {
-              return;
-            }
-            onWorkspacePress?.();
-            navigateToWorkspace(serverId, rowModel.workspace.workspaceId);
-          }}
-          serverId={serverId}
-          onWorkspacePress={onWorkspacePress}
-          onWorktreeCreated={onWorktreeCreated}
-          shortcutNumber={shortcutIndexByWorkspaceKey.get(rowModel.workspace.workspaceKey) ?? null}
-          showShortcutBadge={showShortcutBadges}
-          drag={drag}
-          isDragging={isDragging}
-          dragHandleProps={dragHandleProps}
-          isProjectActive={isProjectActive}
-          onRemoveProject={handleRemoveProject}
-          removeProjectStatus={isRemovingProject ? "pending" : "idle"}
-        />
+        <>
+          <FlattenedProjectRow
+            project={project}
+            displayName={displayName}
+            iconDataUri={iconDataUri}
+            rowModel={rowModel}
+            onPress={() => {
+              if (!serverId) {
+                return;
+              }
+              onWorkspacePress?.();
+              navigateToWorkspace(serverId, rowModel.workspace.workspaceId);
+            }}
+            serverId={serverId}
+            onWorkspacePress={onWorkspacePress}
+            onWorktreeCreated={onWorktreeCreated}
+            shortcutNumber={shortcutIndexByWorkspaceKey.get(rowModel.workspace.workspaceKey) ?? null}
+            showShortcutBadge={showShortcutBadges}
+            drag={drag}
+            isDragging={isDragging}
+            dragHandleProps={dragHandleProps}
+            isProjectActive={isProjectActive}
+            onRemoveProject={handleRemoveProject}
+            removeProjectStatus={isRemovingProject ? "pending" : "idle"}
+          />
+          <WorkspaceAgentList
+            agents={rowModel.workspace.agents}
+            selectedAgentId={selectedAgentId}
+            onAgentPress={(agent) => {
+              if (!serverId) {
+                return;
+              }
+              onWorkspacePress?.();
+              router.navigate(
+                prepareWorkspaceTab({
+                  serverId,
+                  workspaceId: rowModel.workspace.workspaceId,
+                  target: { kind: "agent", agentId: agent.agentId },
+                }) as any,
+              );
+            }}
+          />
+        </>
       ) : (
         <>
           <ProjectHeaderRow
@@ -1609,6 +1729,7 @@ function ProjectBlock({
 export function SidebarWorkspaceList({
   projects,
   serverId,
+  selectedAgentId,
   collapsedProjectKeys,
   onToggleProjectCollapsed,
   shortcutIndexByWorkspaceKey,
@@ -1842,6 +1963,7 @@ export function SidebarWorkspaceList({
           displayName={item.projectName}
           iconDataUri={projectIconByProjectKey.get(item.projectKey) ?? null}
           serverId={serverId}
+          selectedAgentId={selectedAgentId}
           activeWorkspaceSelection={effectiveActiveWorkspaceSelection}
           showShortcutBadges={showShortcutBadges}
           shortcutIndexByWorkspaceKey={shortcutIndexByWorkspaceKey}
@@ -1945,6 +2067,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   projectBlock: {
     marginBottom: theme.spacing[1],
+  },
+  workspaceWithAgents: {
+    width: "100%",
   },
   workspaceListContainer: {},
   emptyContainer: {
@@ -2213,6 +2338,70 @@ const styles = StyleSheet.create((theme) => ({
   },
   workspacePrBadgeRow: {
     paddingLeft: WORKSPACE_STATUS_DOT_WIDTH + theme.spacing[2],
+  },
+  workspaceAgentList: {
+    gap: theme.spacing[1],
+    marginTop: -theme.spacing[1] / 2,
+    marginBottom: theme.spacing[1],
+    paddingLeft: theme.spacing[8],
+  },
+  workspaceAgentRow: {
+    minHeight: 28,
+    paddingVertical: theme.spacing[1],
+    paddingLeft: theme.spacing[3],
+    paddingRight: theme.spacing[2],
+    borderRadius: theme.borderRadius.md,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.spacing[2],
+  },
+  workspaceAgentRowHovered: {
+    backgroundColor: theme.colors.surfaceSidebarHover,
+  },
+  workspaceAgentRowPressed: {
+    backgroundColor: theme.colors.surface2,
+  },
+  workspaceAgentRowLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    flex: 1,
+    minWidth: 0,
+  },
+  workspaceAgentRowRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+    flexShrink: 0,
+  },
+  workspaceAgentStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: theme.borderRadius.full,
+    backgroundColor: theme.colors.foregroundMuted,
+    opacity: 0.7,
+  },
+  workspaceAgentStatusDotPending: {
+    backgroundColor: theme.colors.palette.amber[500],
+    opacity: 1,
+  },
+  workspaceAgentStatusDotAttention: {
+    backgroundColor: theme.colors.palette.red[500],
+    opacity: 1,
+  },
+  workspaceAgentTitle: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.xs,
+    lineHeight: 16,
+    flex: 1,
+    minWidth: 0,
+  },
+  workspaceAgentPendingText: {
+    color: theme.colors.palette.amber[500],
+    fontSize: theme.fontSize.xs,
+    fontWeight: theme.fontWeight.medium,
+    lineHeight: 14,
   },
   workspacePrBadge: {
     alignSelf: "flex-start",

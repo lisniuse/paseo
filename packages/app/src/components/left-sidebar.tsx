@@ -71,6 +71,7 @@ interface LeftSidebarProps {
 
 interface SidebarSharedProps {
   theme: SidebarTheme;
+  selectedAgentId?: string;
   activeServerId: string | null;
   activeHostLabel: string;
   activeHostStatusColor: string;
@@ -112,10 +113,8 @@ interface DesktopSidebarProps extends SidebarSharedProps {
 }
 
 export const LeftSidebar = memo(function LeftSidebar({
-  selectedAgentId: _selectedAgentId,
+  selectedAgentId,
 }: LeftSidebarProps) {
-  void _selectedAgentId;
-
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
   const isCompactLayout = useIsCompactFormFactor();
@@ -255,6 +254,7 @@ export const LeftSidebar = memo(function LeftSidebar({
 
   const sharedProps = {
     theme,
+    selectedAgentId,
     activeServerId,
     activeHostLabel,
     activeHostStatusColor,
@@ -368,6 +368,7 @@ function SessionsButton({ onPress }: { onPress: () => void }) {
 
 function MobileSidebar({
   theme,
+  selectedAgentId,
   activeServerId,
   activeHostLabel,
   activeHostStatusColor,
@@ -554,6 +555,7 @@ function MobileSidebar({
               <SidebarAgentListSkeleton />
             ) : (
               <SidebarWorkspaceList
+                selectedAgentId={selectedAgentId}
                 serverId={activeServerId}
                 collapsedProjectKeys={collapsedProjectKeys}
                 onToggleProjectCollapsed={toggleProjectCollapsed}
@@ -652,6 +654,7 @@ function MobileSidebar({
 
 function DesktopSidebar({
   theme,
+  selectedAgentId,
   activeServerId,
   activeHostLabel,
   activeHostStatusColor,
@@ -743,6 +746,7 @@ function DesktopSidebar({
           <SidebarAgentListSkeleton />
         ) : (
           <SidebarWorkspaceList
+            selectedAgentId={selectedAgentId}
             serverId={activeServerId}
             collapsedProjectKeys={collapsedProjectKeys}
             onToggleProjectCollapsed={toggleProjectCollapsed}

@@ -6,15 +6,28 @@ import {
 } from "@/stores/session-store";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
-import type { WorkspaceDescriptor } from "@/stores/session-store";
+import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import type { WorkspaceDescriptorPayload } from "@server/shared/messages";
 import { projectDisplayNameFromProjectId } from "@/utils/project-display-name";
+import { normalizeWorkspaceIdentity } from "@/utils/workspace-identity";
 
 const EMPTY_ORDER: string[] = [];
 const EMPTY_PROJECTS: SidebarProjectEntry[] = [];
 const EMPTY_WORKSPACE_ORDER_SCOPE: Record<string, string[]> = {};
 
 export type SidebarStateBucket = WorkspaceDescriptor["status"];
+
+export interface SidebarWorkspaceAgentEntry {
+  agentKey: string;
+  serverId: string;
+  agentId: string;
+  workspaceId: string;
+  title: string | null;
+  status: Agent["status"];
+  lastActivityAt: Date;
+  pendingPermissionCount: number;
+  requiresAttention: boolean;
+}
 
 export interface SidebarWorkspaceEntry {
   workspaceKey: string;
@@ -24,6 +37,7 @@ export interface SidebarWorkspaceEntry {
   name: string;
   statusBucket: SidebarStateBucket;
   diffStat: { additions: number; deletions: number } | null;
+  agents: SidebarWorkspaceAgentEntry[];
 }
 
 export interface SidebarProjectEntry {
@@ -87,13 +101,62 @@ function compareProjectBaseline(left: SidebarProjectEntry, right: SidebarProject
   });
 }
 
+function compareSidebarAgents(
+  left: SidebarWorkspaceAgentEntry,
+  right: SidebarWorkspaceAgentEntry,
+): number {
+  const activityDelta = right.lastActivityAt.getTime() - left.lastActivityAt.getTime();
+  if (activityDelta !== 0) {
+    return activityDelta;
+  }
+
+  return left.agentId.localeCompare(right.agentId, undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+}
+
 export function buildSidebarProjectsFromWorkspaces(input: {
   serverId: string;
   workspaces: Iterable<WorkspaceDescriptor>;
+  sessionAgents?: Iterable<Agent>;
   projectOrder: string[];
   workspaceOrderByScope: Record<string, string[]>;
 }): SidebarProjectEntry[] {
   const byProject = new Map<string, SidebarProjectEntry>();
+  const agentsByWorkspaceId = new Map<string, SidebarWorkspaceAgentEntry[]>();
+
+  for (const agent of input.sessionAgents ?? []) {
+    if (agent.archivedAt) {
+      continue;
+    }
+    const normalizedWorkspaceId = normalizeWorkspaceIdentity(agent.cwd);
+    if (!normalizedWorkspaceId) {
+      continue;
+    }
+
+    const entry: SidebarWorkspaceAgentEntry = {
+      agentKey: `${input.serverId}:${agent.id}`,
+      serverId: input.serverId,
+      agentId: agent.id,
+      workspaceId: normalizedWorkspaceId,
+      title: agent.title ?? null,
+      status: agent.status,
+      lastActivityAt: agent.lastActivityAt,
+      pendingPermissionCount: agent.pendingPermissions.length,
+      requiresAttention: agent.requiresAttention ?? false,
+    };
+    const existing = agentsByWorkspaceId.get(normalizedWorkspaceId);
+    if (existing) {
+      existing.push(entry);
+    } else {
+      agentsByWorkspaceId.set(normalizedWorkspaceId, [entry]);
+    }
+  }
+
+  for (const agents of agentsByWorkspaceId.values()) {
+    agents.sort(compareSidebarAgents);
+  }
 
   for (const workspace of input.workspaces) {
     const project =
@@ -118,6 +181,7 @@ export function buildSidebarProjectsFromWorkspaces(input: {
       name: workspace.name,
       statusBucket: workspace.status,
       diffStat: workspace.diffStat,
+      agents: agentsByWorkspaceId.get(normalizeWorkspaceIdentity(workspace.id) ?? "") ?? [],
     };
 
     project.workspaces.push(row);
@@ -252,6 +316,9 @@ export function useSidebarWorkspacesList(options?: {
   const hasHydratedWorkspaces = useSessionStore((state) =>
     isActive && serverId ? (state.sessions[serverId]?.hasHydratedWorkspaces ?? false) : false,
   );
+  const sessionAgents = useSessionStore((state) =>
+    isActive && serverId ? (state.sessions[serverId]?.agents ?? null) : null,
+  );
 
   const connectionStatus = useSyncExternalStore(
     (onStoreChange) =>
@@ -279,10 +346,17 @@ export function useSidebarWorkspacesList(options?: {
     return buildSidebarProjectsFromWorkspaces({
       serverId,
       workspaces: sessionWorkspaces.values(),
+      sessionAgents: sessionAgents?.values(),
       projectOrder: persistedProjectOrder,
       workspaceOrderByScope: persistedWorkspaceOrderByScope,
     });
-  }, [persistedProjectOrder, persistedWorkspaceOrderByScope, serverId, sessionWorkspaces]);
+  }, [
+    persistedProjectOrder,
+    persistedWorkspaceOrderByScope,
+    serverId,
+    sessionAgents,
+    sessionWorkspaces,
+  ]);
 
   useEffect(() => {
     if (!serverId) {

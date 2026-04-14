@@ -4,7 +4,7 @@ import {
   applyStoredOrdering,
   buildSidebarProjectsFromWorkspaces,
 } from "./use-sidebar-workspaces-list";
-import type { WorkspaceDescriptor } from "@/stores/session-store";
+import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 
 interface OrderedItem {
   key: string;
@@ -33,6 +33,53 @@ function workspace(
     name: input.name,
     status: input.status,
     diffStat: null,
+  };
+}
+
+function agent(input: {
+  id: string;
+  cwd: string;
+  archivedAt?: Date | null;
+  title?: string | null;
+  requiresAttention?: boolean;
+  lastActivityAt?: Date;
+}): Agent {
+  const createdAt = new Date("2026-04-15T00:00:00.000Z");
+  const lastActivityAt = input.lastActivityAt ?? createdAt;
+  return {
+    serverId: "srv",
+    id: input.id,
+    provider: "codex",
+    status: "idle",
+    createdAt,
+    updatedAt: createdAt,
+    lastUserMessageAt: null,
+    lastActivityAt,
+    capabilities: {
+      supportsStreaming: true,
+      supportsSessionPersistence: true,
+      supportsDynamicModes: true,
+      supportsMcpServers: true,
+      supportsReasoningStream: true,
+      supportsToolInvocations: true,
+    },
+    currentModeId: null,
+    availableModes: [],
+    pendingPermissions: [],
+    persistence: null,
+    runtimeInfo: {
+      provider: "codex",
+      sessionId: null,
+    },
+    title: input.title ?? null,
+    cwd: input.cwd,
+    model: null,
+    thinkingOptionId: null,
+    labels: {},
+    requiresAttention: input.requiresAttention ?? false,
+    attentionReason: null,
+    attentionTimestamp: null,
+    archivedAt: input.archivedAt ?? null,
   };
 }
 
@@ -252,6 +299,42 @@ describe("buildSidebarProjectsFromWorkspaces", () => {
     expect(projects[0]?.workspaces.map((workspace) => workspace.workspaceId)).toEqual([
       "/repo/feature",
       "/repo/main",
+    ]);
+  });
+
+  it("attaches non-archived agents to the matching workspace", () => {
+    const projects = buildSidebarProjectsFromWorkspaces({
+      serverId: "srv",
+      workspaces: [
+        workspace({
+          id: "/repo/feature",
+          projectId: "project-1",
+          name: "feature",
+          status: "running",
+        }),
+      ],
+      sessionAgents: [
+        agent({
+          id: "active-agent",
+          cwd: "/repo/feature",
+          title: "Keep me visible",
+          lastActivityAt: new Date("2026-04-15T05:00:00.000Z"),
+        }),
+        agent({
+          id: "archived-agent",
+          cwd: "/repo/feature",
+          archivedAt: new Date("2026-04-15T04:00:00.000Z"),
+        }),
+      ],
+      projectOrder: [],
+      workspaceOrderByScope: {},
+    });
+
+    expect(projects[0]?.workspaces[0]?.agents).toEqual([
+      expect.objectContaining({
+        agentId: "active-agent",
+        title: "Keep me visible",
+      }),
     ]);
   });
 });
