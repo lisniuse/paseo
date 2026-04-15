@@ -22,6 +22,7 @@ export interface SidebarWorkspaceAgentEntry {
   serverId: string;
   agentId: string;
   workspaceId: string;
+  provider: Agent["provider"];
   title: string | null;
   status: Agent["status"];
   lastActivityAt: Date;
@@ -140,6 +141,7 @@ export function buildSidebarProjectsFromWorkspaces(input: {
       serverId: input.serverId,
       agentId: agent.id,
       workspaceId: normalizedWorkspaceId,
+      provider: agent.provider,
       title: agent.title ?? null,
       status: agent.status,
       lastActivityAt: agent.lastActivityAt,

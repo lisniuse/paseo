@@ -38,6 +38,7 @@ import {
   Monitor,
   MoreVertical,
   Plus,
+  SquarePen,
   Trash2,
 } from "lucide-react-native";
 import { NestableScrollContainer } from "react-native-draggable-flatlist";
@@ -55,6 +56,7 @@ import {
 } from "@/hooks/use-sidebar-workspaces-list";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import { useShowShortcutBadges } from "@/hooks/use-show-shortcut-badges";
+import { useArchiveAgent } from "@/hooks/use-archive-agent";
 import { ContextMenuTrigger, useContextMenu } from "@/components/ui/context-menu";
 import {
   DropdownMenu,
@@ -72,6 +74,8 @@ import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-disp
 import { shouldRenderSyncedStatusLoader } from "@/utils/status-loader";
 import { getStatusDotColor, isEmphasizedStatusDotBucket } from "@/utils/status-dot-color";
 import { Button } from "@/components/ui/button";
+import { AdaptiveModalSheet, AdaptiveTextInput } from "@/components/adaptive-modal-sheet";
+import { getProviderIcon } from "@/components/provider-icons";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Shortcut } from "@/components/ui/shortcut";
 import type { ShortcutKey } from "@/utils/format-shortcut";
@@ -181,14 +185,57 @@ function WorkspaceAgentRow({
   agent,
   selected,
   onPress,
+  onRename,
+  onArchive,
+  isRenamePending,
+  isArchivePending,
 }: {
   agent: SidebarWorkspaceAgentEntry;
   selected: boolean;
   onPress: (agent: SidebarWorkspaceAgentEntry) => void;
+  onRename: (agent: SidebarWorkspaceAgentEntry) => void;
+  onArchive: (agent: SidebarWorkspaceAgentEntry) => void;
+  isRenamePending: boolean;
+  isArchivePending: boolean;
 }) {
   const { theme } = useUnistyles();
+  const isCompact = useIsCompactFormFactor();
   const [isHovered, setIsHovered] = useState(false);
+  const [isActionHovered, setIsActionHovered] = useState(false);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const hoverOutTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasPendingPermissions = agent.pendingPermissionCount > 0;
+  const ProviderIcon = getProviderIcon(agent.provider);
+  const showRenameAction =
+    isHovered || isActionHovered || isMenuOpen || selected || isCompact || platformIsNative;
+
+  useEffect(() => {
+    return () => {
+      if (hoverOutTimeoutRef.current) {
+        clearTimeout(hoverOutTimeoutRef.current);
+        hoverOutTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleHoverIn = useCallback(() => {
+    if (hoverOutTimeoutRef.current) {
+      clearTimeout(hoverOutTimeoutRef.current);
+      hoverOutTimeoutRef.current = null;
+    }
+    setIsHovered(true);
+  }, []);
+
+  const handleHoverOut = useCallback(() => {
+    if (hoverOutTimeoutRef.current) {
+      clearTimeout(hoverOutTimeoutRef.current);
+    }
+    hoverOutTimeoutRef.current = setTimeout(() => {
+      setIsHovered(false);
+      setIsActionHovered(false);
+      hoverOutTimeoutRef.current = null;
+    }, 80);
+  }, []);
 
   return (
     <Pressable
@@ -199,18 +246,17 @@ function WorkspaceAgentRow({
         pressed && styles.workspaceAgentRowPressed,
       ]}
       onPress={() => onPress(agent)}
-      onPointerEnter={() => setIsHovered(true)}
-      onPointerLeave={() => setIsHovered(false)}
+      onHoverIn={handleHoverIn}
+      onHoverOut={handleHoverOut}
       testID={`sidebar-workspace-agent-row-${agent.agentKey}`}
     >
       <View style={styles.workspaceAgentRowLeft}>
-        <View
-          style={[
-            styles.workspaceAgentStatusDot,
-            hasPendingPermissions && styles.workspaceAgentStatusDotPending,
-            agent.requiresAttention && styles.workspaceAgentStatusDotAttention,
-          ]}
-        />
+        <View style={styles.workspaceAgentProviderIconWrap}>
+          <ProviderIcon
+            size={12}
+            color={selected ? theme.colors.foreground : theme.colors.foregroundMuted}
+          />
+        </View>
         <Text style={styles.workspaceAgentTitle} numberOfLines={1}>
           {agent.title?.trim() || "New session"}
         </Text>
@@ -222,6 +268,58 @@ function WorkspaceAgentRow({
         {agent.requiresAttention ? (
           <CircleAlert size={12} color={theme.colors.palette.amber[500]} />
         ) : null}
+        {showRenameAction ? (
+          <DropdownMenu open={isMenuOpen} onOpenChange={setIsMenuOpen}>
+            <DropdownMenuTrigger
+              hitSlop={6}
+              onHoverIn={() => {
+                handleHoverIn();
+                setIsActionHovered(true);
+              }}
+              onHoverOut={() => {
+                setIsActionHovered(false);
+                handleHoverOut();
+              }}
+              style={({ pressed, hovered = false, open }) => [
+                styles.workspaceAgentActionButton,
+                (pressed || hovered || open) && styles.workspaceAgentActionButtonPressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`${agent.title?.trim() || "Session"} actions`}
+              testID={`sidebar-workspace-agent-menu-${agent.agentKey}`}
+            >
+              {({ hovered, open }) =>
+                isArchivePending ? (
+                  <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
+                ) : (
+                  <MoreVertical
+                    size={12}
+                    color={hovered || open ? theme.colors.foreground : theme.colors.foregroundMuted}
+                  />
+                )
+              }
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" width={180}>
+              <DropdownMenuItem
+                testID={`sidebar-workspace-agent-menu-rename-${agent.agentKey}`}
+                leading={<SquarePen size={14} color={theme.colors.foregroundMuted} />}
+                onSelect={() => onRename(agent)}
+                disabled={isArchivePending || isRenamePending}
+              >
+                Rename
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                testID={`sidebar-workspace-agent-menu-archive-${agent.agentKey}`}
+                leading={<Archive size={14} color={theme.colors.foregroundMuted} />}
+                onSelect={() => onArchive(agent)}
+                status={isArchivePending ? "pending" : "idle"}
+                pendingLabel="Archiving..."
+              >
+                Archive
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -231,10 +329,18 @@ function WorkspaceAgentList({
   agents,
   selectedAgentId,
   onAgentPress,
+  onAgentRename,
+  onAgentArchive,
+  renamePendingAgentId,
+  isAgentArchiving,
 }: {
   agents: SidebarWorkspaceAgentEntry[];
   selectedAgentId?: string;
   onAgentPress: (agent: SidebarWorkspaceAgentEntry) => void;
+  onAgentRename: (agent: SidebarWorkspaceAgentEntry) => void;
+  onAgentArchive: (agent: SidebarWorkspaceAgentEntry) => void;
+  renamePendingAgentId: string | null;
+  isAgentArchiving: (agent: SidebarWorkspaceAgentEntry) => boolean;
 }) {
   if (agents.length === 0) {
     return null;
@@ -248,6 +354,10 @@ function WorkspaceAgentList({
           agent={agent}
           selected={selectedAgentId === agent.agentKey}
           onPress={onAgentPress}
+          onRename={onAgentRename}
+          onArchive={onAgentArchive}
+          isRenamePending={renamePendingAgentId === agent.agentId}
+          isArchivePending={isAgentArchiving(agent)}
         />
       ))}
     </View>
@@ -1466,6 +1576,10 @@ function ProjectBlock({
   dragHandleProps,
   useNestable,
   creatingWorkspaceIds,
+  onAgentRename,
+  onAgentArchive,
+  renamePendingAgentId,
+  isAgentArchiving,
 }: {
   project: SidebarProjectEntry;
   collapsed: boolean;
@@ -1486,6 +1600,10 @@ function ProjectBlock({
   dragHandleProps?: DraggableListDragHandleProps;
   useNestable: boolean;
   creatingWorkspaceIds: ReadonlySet<string>;
+  onAgentRename: (agent: SidebarWorkspaceAgentEntry) => void;
+  onAgentArchive: (agent: SidebarWorkspaceAgentEntry) => void;
+  renamePendingAgentId: string | null;
+  isAgentArchiving: (agent: SidebarWorkspaceAgentEntry) => boolean;
 }) {
   const rowModel = useMemo(
     () =>
@@ -1555,6 +1673,10 @@ function ProjectBlock({
                 }) as any,
               );
             }}
+            onAgentRename={onAgentRename}
+            onAgentArchive={onAgentArchive}
+            renamePendingAgentId={renamePendingAgentId}
+            isAgentArchiving={isAgentArchiving}
           />
         </View>
       );
@@ -1564,6 +1686,10 @@ function ProjectBlock({
       project.projectKind,
       creatingWorkspaceIds,
       onWorkspacePress,
+      onAgentRename,
+      onAgentArchive,
+      renamePendingAgentId,
+      isAgentArchiving,
       serverId,
       selectedAgentId,
       shortcutIndexByWorkspaceKey,
@@ -1655,7 +1781,9 @@ function ProjectBlock({
             serverId={serverId}
             onWorkspacePress={onWorkspacePress}
             onWorktreeCreated={onWorktreeCreated}
-            shortcutNumber={shortcutIndexByWorkspaceKey.get(rowModel.workspace.workspaceKey) ?? null}
+            shortcutNumber={
+              shortcutIndexByWorkspaceKey.get(rowModel.workspace.workspaceKey) ?? null
+            }
             showShortcutBadge={showShortcutBadges}
             drag={drag}
             isDragging={isDragging}
@@ -1680,6 +1808,10 @@ function ProjectBlock({
                 }) as any,
               );
             }}
+            onAgentRename={onAgentRename}
+            onAgentArchive={onAgentArchive}
+            renamePendingAgentId={renamePendingAgentId}
+            isAgentArchiving={isAgentArchiving}
           />
         </>
       ) : (
@@ -1740,13 +1872,23 @@ export function SidebarWorkspaceList({
   listFooterComponent,
   parentGestureRef,
 }: SidebarWorkspaceListProps) {
+  const { theme } = useUnistyles();
   const isMobile = useIsCompactFormFactor();
   const pathname = usePathname();
   const activeWorkspaceSelection = useNavigationActiveWorkspaceSelection();
+  const toast = useToast();
+  const { archiveAgent, isArchivingAgent } = useArchiveAgent();
+  const renameClient = useSessionStore((state) =>
+    serverId ? (state.sessions[serverId]?.client ?? null) : null,
+  );
   const [creatingWorkspaceIds, setCreatingWorkspaceIds] = useState<Set<string>>(() => new Set());
   const creatingWorkspaceTimeoutsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map(),
   );
+  const [renameAgentTarget, setRenameAgentTarget] = useState<SidebarWorkspaceAgentEntry | null>(
+    null,
+  );
+  const [renameAgentDraft, setRenameAgentDraft] = useState("");
   const showShortcutBadges = useShowShortcutBadges();
 
   const getProjectOrder = useSidebarOrderStore((state) => state.getProjectOrder);
@@ -1954,6 +2096,68 @@ export function SidebarWorkspaceList({
     );
   }, []);
 
+  const renameAgentMutation = useMutation({
+    mutationFn: async (input: { agentId: string; name: string }) => {
+      if (!renameClient || !serverId) {
+        throw new Error("Host is not connected");
+      }
+      await renameClient.updateAgent(input.agentId, { name: input.name });
+    },
+    onSuccess: () => {
+      setRenameAgentTarget(null);
+      setRenameAgentDraft("");
+      toast.show("Renamed agent", { variant: "success" });
+    },
+    onError: (error) => {
+      toast.error(error instanceof Error ? error.message : "Failed to rename agent");
+    },
+  });
+
+  const handleStartRenameAgent = useCallback((agent: SidebarWorkspaceAgentEntry) => {
+    setRenameAgentTarget(agent);
+    setRenameAgentDraft(agent.title?.trim() ?? "");
+  }, []);
+
+  const handleArchiveAgent = useCallback(
+    async (agent: SidebarWorkspaceAgentEntry) => {
+      try {
+        await archiveAgent({ serverId: agent.serverId, agentId: agent.agentId });
+        toast.show("Archived agent", { variant: "success" });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Failed to archive agent");
+      }
+    },
+    [archiveAgent, toast],
+  );
+
+  const handleCloseRenameAgent = useCallback(() => {
+    if (renameAgentMutation.isPending) {
+      return;
+    }
+    setRenameAgentTarget(null);
+    setRenameAgentDraft("");
+  }, [renameAgentMutation.isPending]);
+
+  const handleSubmitRenameAgent = useCallback(() => {
+    if (!renameAgentTarget || renameAgentMutation.isPending) {
+      return;
+    }
+    const nextName = renameAgentDraft.trim();
+    const initialName = renameAgentTarget.title?.trim() ?? "";
+    if (!nextName) {
+      toast.error("Name cannot be empty");
+      return;
+    }
+    if (nextName === initialName) {
+      handleCloseRenameAgent();
+      return;
+    }
+    renameAgentMutation.mutate({
+      agentId: renameAgentTarget.agentId,
+      name: nextName,
+    });
+  }, [handleCloseRenameAgent, renameAgentDraft, renameAgentMutation, renameAgentTarget, toast]);
+
   const renderProject = useCallback(
     ({ item, drag, isActive, dragHandleProps }: DraggableRenderItemInfo<SidebarProjectEntry>) => {
       return (
@@ -1977,6 +2181,14 @@ export function SidebarWorkspaceList({
           dragHandleProps={dragHandleProps}
           useNestable={platformIsNative}
           creatingWorkspaceIds={creatingWorkspaceIds}
+          onAgentRename={handleStartRenameAgent}
+          onAgentArchive={handleArchiveAgent}
+          renamePendingAgentId={
+            renameAgentMutation.isPending ? (renameAgentTarget?.agentId ?? null) : null
+          }
+          isAgentArchiving={(agent) =>
+            isArchivingAgent({ serverId: agent.serverId, agentId: agent.agentId })
+          }
         />
       );
     },
@@ -1994,6 +2206,11 @@ export function SidebarWorkspaceList({
       showShortcutBadges,
       platformIsNative,
       creatingWorkspaceIds,
+      handleArchiveAgent,
+      handleStartRenameAgent,
+      isArchivingAgent,
+      renameAgentMutation.isPending,
+      renameAgentTarget?.agentId,
     ],
   );
 
@@ -2022,6 +2239,63 @@ export function SidebarWorkspaceList({
         />
       )}
       {listFooterComponent}
+      <AdaptiveModalSheet
+        title="Rename agent"
+        visible={Boolean(renameAgentTarget)}
+        onClose={handleCloseRenameAgent}
+        testID="sidebar-rename-agent-modal"
+        snapPoints={["40%"]}
+      >
+        <View style={styles.renameAgentModalContent}>
+          <Text style={styles.renameAgentModalLabel}>Name</Text>
+          <AdaptiveTextInput
+            autoFocus
+            value={renameAgentDraft}
+            onChangeText={setRenameAgentDraft}
+            onSubmitEditing={handleSubmitRenameAgent}
+            placeholder="Agent name"
+            placeholderTextColor={theme.colors.foregroundMuted}
+            editable={!renameAgentMutation.isPending}
+            style={styles.renameAgentModalInput}
+            testID="sidebar-rename-agent-input"
+          />
+          <View style={styles.renameAgentModalActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel rename agent"
+              disabled={renameAgentMutation.isPending}
+              onPress={handleCloseRenameAgent}
+              style={({ pressed }) => [
+                styles.renameAgentModalButton,
+                styles.renameAgentModalButtonSecondary,
+                pressed && styles.renameAgentModalButtonPressed,
+              ]}
+              testID="sidebar-rename-agent-cancel"
+            >
+              <Text style={styles.renameAgentModalButtonSecondaryText}>Cancel</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Save agent name"
+              disabled={renameAgentMutation.isPending}
+              onPress={handleSubmitRenameAgent}
+              style={({ pressed }) => [
+                styles.renameAgentModalButton,
+                styles.renameAgentModalButtonPrimary,
+                pressed && styles.renameAgentModalButtonPrimaryPressed,
+                renameAgentMutation.isPending && styles.renameAgentModalButtonDisabled,
+              ]}
+              testID="sidebar-rename-agent-save"
+            >
+              {renameAgentMutation.isPending ? (
+                <ActivityIndicator size="small" color={theme.colors.background} />
+              ) : (
+                <Text style={styles.renameAgentModalButtonPrimaryText}>Save</Text>
+              )}
+            </Pressable>
+          </View>
+        </View>
+      </AdaptiveModalSheet>
     </>
   );
 
@@ -2375,20 +2649,13 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[1],
     flexShrink: 0,
   },
-  workspaceAgentStatusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: theme.borderRadius.full,
-    backgroundColor: theme.colors.foregroundMuted,
-    opacity: 0.7,
-  },
-  workspaceAgentStatusDotPending: {
-    backgroundColor: theme.colors.palette.amber[500],
-    opacity: 1,
-  },
-  workspaceAgentStatusDotAttention: {
-    backgroundColor: theme.colors.palette.red[500],
-    opacity: 1,
+  workspaceAgentProviderIconWrap: {
+    width: 12,
+    height: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+    marginTop: 1,
   },
   workspaceAgentTitle: {
     color: theme.colors.foregroundMuted,
@@ -2402,6 +2669,19 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.xs,
     fontWeight: theme.fontWeight.medium,
     lineHeight: 14,
+  },
+  workspaceAgentActionButton: {
+    width: 20,
+    height: 20,
+    borderRadius: theme.borderRadius.sm,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  workspaceAgentActionButtonPressed: {
+    backgroundColor: theme.colors.surface2,
+  },
+  workspaceAgentActionButtonDisabled: {
+    opacity: 0.6,
   },
   workspacePrBadge: {
     alignSelf: "flex-start",
@@ -2463,5 +2743,65 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.xs,
     fontWeight: theme.fontWeight.medium,
     lineHeight: 14,
+  },
+  renameAgentModalContent: {
+    gap: theme.spacing[3],
+  },
+  renameAgentModalLabel: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+  },
+  renameAgentModalInput: {
+    minHeight: 40,
+    backgroundColor: theme.colors.surface2,
+    borderRadius: theme.borderRadius.lg,
+    paddingHorizontal: theme.spacing[4],
+    paddingVertical: theme.spacing[3],
+    color: theme.colors.foreground,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    outlineStyle: "none",
+    outlineWidth: 0,
+    outlineColor: "transparent",
+  } as any,
+  renameAgentModalActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: theme.spacing[2],
+    marginTop: theme.spacing[1],
+  },
+  renameAgentModalButton: {
+    minWidth: 84,
+    minHeight: 36,
+    paddingHorizontal: theme.spacing[3],
+    borderRadius: theme.borderRadius.md,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  renameAgentModalButtonSecondary: {
+    backgroundColor: theme.colors.surface2,
+  },
+  renameAgentModalButtonSecondaryText: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+  },
+  renameAgentModalButtonPrimary: {
+    backgroundColor: theme.colors.foreground,
+  },
+  renameAgentModalButtonPrimaryPressed: {
+    opacity: 0.88,
+  },
+  renameAgentModalButtonPressed: {
+    opacity: 0.88,
+  },
+  renameAgentModalButtonDisabled: {
+    opacity: 0.7,
+  },
+  renameAgentModalButtonPrimaryText: {
+    color: theme.colors.background,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
   },
 }));
