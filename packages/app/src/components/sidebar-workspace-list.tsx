@@ -2655,7 +2655,6 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
-    marginTop: 1,
   },
   workspaceAgentTitle: {
     color: theme.colors.foregroundMuted,
